@@ -13,5 +13,5 @@ Haitao's Reading Note
 * [Webpack](https://github.com/gaoht/reading/wiki/Webpack)
 
 ### 读书笔记
-* [人性的弱点](#https://github.com/gaoht/reading/wiki/%E4%BA%BA%E6%80%A7%E7%9A%84%E5%BC%B1%E7%82%B9)
+* [人性的弱点](https://github.com/gaoht/reading/wiki/%E4%BA%BA%E6%80%A7%E7%9A%84%E5%BC%B1%E7%82%B9)
 
