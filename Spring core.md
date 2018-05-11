@@ -370,8 +370,9 @@ public final class Boot {
 
 常用注解
 
-* Required 在配置阶段依赖的property需要被populated，如果没有populated则会报出异常
-* Autowired 
+#### Required 
+在配置阶段依赖的property需要被populated，如果没有populated则会报出异常
+#### Autowired 
 
     ```
     public class MovieRecommender {
@@ -442,4 +443,236 @@ public final class Boot {
     >Autowired可以依赖容器里的接口：BeanFactory, ApplicationContext, Environment, ResourceLoader, ApplicationEventPublisher, and MessageSource；也可以是其实现类比如ConfigurableApplicationContext 或 ResourcePatternResolver
     > @Autowired, @Inject, @Resource, and @Value 这些注解是通过BeanPostProcessor来实现的，换句话说，你不能在你的BeanPostProcessor or BeanFactoryPostProcessor里使用这些注解，只能通过xml的方式完成
 
+#### Primary
+当autowired根据type找到多个bean时，如果有bean使用了primary注解或者设置，则该bean将被注入。
+
+```
+@Configuration
+public class MovieConfiguration {
+    @Bean
+    @Primary
+    public MovieCatalog firstMovieCatalog() { ... }
+    @Bean
+    public MovieCatalog secondMovieCatalog() { ... }
+}
+```    
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:context="http://www.springframework.org/schema/context"
+    xsi:schemaLocation="http://www.springframework.org/schema/beans
+        http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context
+        http://www.springframework.org/schema/context/spring-context.xsd">
+    <context:annotation-config/>
+    <bean class="example.SimpleMovieCatalog" primary="true">
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean class="example.SimpleMovieCatalog">
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean id="movieRecommender" class="example.MovieRecommender"/>
+</beans>
+```
+
+#### Qualifier
+当有多个type类型的bean，使用Autowired，如果搭配使用了Qualifier注解，将注入bean的id为Qualifier指定的bean。
+
+```
+public class MovieRecommender {
+    @Autowired
+    @Qualifier("main")
+    private MovieCatalog movieCatalog;
+    // ...
+}
+public class MovieRecommender {
+    private MovieCatalog movieCatalog;
+    private CustomerPreferenceDao customerPreferenceDao;
+    @Autowired
+    public void prepare(@Qualifier("main")MovieCatalog movieCatalog,
+            CustomerPreferenceDao customerPreferenceDao) {
+        this.movieCatalog = movieCatalog;
+        this.customerPreferenceDao = customerPreferenceDao;
+    }
+}
+```
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:context="http://www.springframework.org/schema/context"
+    xsi:schemaLocation="http://www.springframework.org/schema/beans
+        http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context
+        http://www.springframework.org/schema/context/spring-context.xsd">
+    <context:annotation-config/>
+    <bean class="example.SimpleMovieCatalog">
+        <qualifier value="main"/>
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean class="example.SimpleMovieCatalog">
+        <qualifier value="action"/>
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean id="movieRecommender" class="example.MovieRecommender"/>
+</beans>
+```
+> Autowired会将field的名字或者方法的参数名作为Qualifier的fallback，也就是说如果没有设置其他Qualifier则按照field名或者参数名注入
+> 如果注入的是collection类型，如果设置了Qualifier，则Qualifier可以作过滤，比如有10个xxx类型的bean，如果有3个bean设置了Qualifier为action，则注入这3个bean
+> 因为Autowired可以按照type类型匹配所以Autowired在注解方法时可以支持多个参数，而Resource就只能支持1个参数，因为Resource只能按照名字匹配
+> 自引用。Autowired按照类型引用，可以引用与自己本身一样类型的bean，自己这个bean是最低优先级，其他bean比自己bean优先。自引用的一个场景是在bean的另一个方法使用aop比如事务的情况，如果不做注入二次调用的方法是不会执行事务的。当然也可以用Resource
+
+##### 自定义Qualifier
+```
+@Target({ElementType.FIELD, ElementType.PARAMETER})
+@Retention(RetentionPolicy.RUNTIME)
+@Qualifier
+public @interface Genre {
+    String value();
+}
+public class MovieRecommender {
+    @Autowired
+    @Genre("Action")
+    private MovieCatalog actionCatalog;
+    private MovieCatalog comedyCatalog;
+    @Autowired
+    public void setComedyCatalog(@Genre("Comedy") MovieCatalog comedyCatalog) {
+        this.comedyCatalog = comedyCatalog;
+    }
+}
+```
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:context="http://www.springframework.org/schema/context"
+    xsi:schemaLocation="http://www.springframework.org/schema/beans
+        http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context
+        http://www.springframework.org/schema/context/spring-context.xsd">
+    <context:annotation-config/>
+    <bean class="example.SimpleMovieCatalog">
+        <qualifier type="Genre" value="Action"/>
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean class="example.SimpleMovieCatalog">
+        <qualifier type="example.Genre" value="Comedy"/>
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    <bean id="movieRecommender" class="example.MovieRecommender"/>
+</beans>
+```
+使用自定义的Qualifier，可以定义参数，或者省略value实现更具有定制化的Qualifier
+
+1. 没有参数的Qualifier
+
+    ```
+    @Target({ElementType.FIELD, ElementType.PARAMETER})
+    @Retention(RetentionPolicy.RUNTIME)
+    @Qualifier
+    public @interface Offline {
+    }
+    public class MovieRecommender {
+        @Autowired
+        @Offline
+        private MovieCatalog offlineCatalog;
+    }
+    ```
+    ```
+    <bean class="example.SimpleMovieCatalog">
+        <qualifier type="Offline"/>
+        <!-- inject any dependencies required by this bean -->
+    </bean>
+    ```
+    
+2. 多个参数的Qualifier
+
+    ```
+    @Target({ElementType.FIELD, ElementType.PARAMETER})
+    @Retention(RetentionPolicy.RUNTIME)
+    @Qualifier
+    public @interface MovieQualifier {
+        String genre();
+        Format format();
+    }
+    public enum Format {
+        VHS, DVD, BLURAY
+    }
+    public class MovieRecommender {
+        @Autowired
+        @MovieQualifier(format=Format.VHS, genre="Action")
+        private MovieCatalog actionVhsCatalog;
+        @Autowired
+        @MovieQualifier(format=Format.VHS, genre="Comedy")
+        private MovieCatalog comedyVhsCatalog;
+        @Autowired
+        @MovieQualifier(format=Format.DVD, genre="Action")
+        private MovieCatalog actionDvdCatalog;
+        @Autowired
+        @MovieQualifier(format=Format.BLURAY, genre="Comedy")
+        private MovieCatalog comedyBluRayCatalog;
+    }
+    ```
+    可使用meta方式设置Qualifier的配置
+    
+    ```
+    <?xml version="1.0" encoding="UTF-8"?>
+    <beans xmlns="http://www.springframework.org/schema/beans"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns:context="http://www.springframework.org/schema/context"
+        xsi:schemaLocation="http://www.springframework.org/schema/beans
+            http://www.springframework.org/schema/beans/spring-beans.xsd
+            http://www.springframework.org/schema/context
+            http://www.springframework.org/schema/context/spring-context.xsd">
+        <context:annotation-config/>
+        <bean class="example.SimpleMovieCatalog">
+            <qualifier type="MovieQualifier">
+                <attribute key="format" value="VHS"/>
+                <attribute key="genre" value="Action"/>
+            </qualifier>
+            <!-- inject any dependencies required by this bean -->
+        </bean>
+        <bean class="example.SimpleMovieCatalog">
+            <qualifier type="MovieQualifier">
+                <attribute key="format" value="VHS"/>
+                <attribute key="genre" value="Comedy"/>
+            </qualifier>
+            <!-- inject any dependencies required by this bean -->
+        </bean>
+        <bean class="example.SimpleMovieCatalog">
+            <meta key="format" value="DVD"/>
+            <meta key="genre" value="Action"/>
+            <!-- inject any dependencies required by this bean -->
+        </bean>
+        <bean class="example.SimpleMovieCatalog">
+            <meta key="format" value="BLURAY"/>
+            <meta key="genre" value="Comedy"/>
+            <!-- inject any dependencies required by this bean -->
+        </bean>
+    </beans>
+    ```
+##### 泛型Qualifier
+```
+@Configuration
+public class MyConfiguration {
+    @Bean
+    public StringStore stringStore() {
+        return new StringStore();
+    }
+    @Bean
+    public IntegerStore integerStore() {
+        return new IntegerStore();
+    }
+}
+
+@Autowired
+private Store<String> s1; // <String> qualifier, injects the stringStore bean
+@Autowired
+private Store<Integer> s2; // <Integer> qualifier, injects the integerStore bean
+@Autowired
+private List<Store<Integer>> s;
+```
+
+    
 
