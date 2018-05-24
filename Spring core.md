@@ -1258,5 +1258,654 @@ Properties源可能是来自properties文件，JVM系统属性，JNDI，Servlet 
 Environment对象的作用就是为用户提供便捷的服务接口配置property源和解析property
 
 ### Bean definition profiles
-I
+#### @Profile
+```
+@Configuration
+@Profile("development")
+public class StandaloneDataConfig {
+
+    @Bean
+    public DataSource dataSource() {
+        return new EmbeddedDatabaseBuilder()
+            .setType(EmbeddedDatabaseType.HSQL)
+            .addScript("classpath:com/bank/config/sql/schema.sql")
+            .addScript("classpath:com/bank/config/sql/test-data.sql")
+            .build();
+    }
+}
+@Configuration
+@Profile("production")
+public class JndiDataConfig {
+
+    @Bean(destroyMethod="")
+    public DataSource dataSource() throws Exception {
+        Context ctx = new InitialContext();
+        return (DataSource) ctx.lookup("java:comp/env/jdbc/datasource");
+    }
+}
+
+@Configuration
+public class AppConfig {
+
+    @Bean("dataSource")
+    @Profile("development")
+    public DataSource standaloneDataSource() {
+        return new EmbeddedDatabaseBuilder()
+            .setType(EmbeddedDatabaseType.HSQL)
+            .addScript("classpath:com/bank/config/sql/schema.sql")
+            .addScript("classpath:com/bank/config/sql/test-data.sql")
+            .build();
+    }
+
+    @Bean("dataSource")
+    @Profile("production")
+    public DataSource jndiDataSource() throws Exception {
+        Context ctx = new InitialContext();
+        return (DataSource) ctx.lookup("java:comp/env/jdbc/datasource");
+    }
+}
+
+```
+> 典型情况下，使用编程式JNDI查找，你可以用Spring的JndiTemplate/JndiLocatorDelegate 或者 JNDI的InitialContext，但不能使用JndiObjectFactoryBean，将使得返回值类型为一个FactoryBean Bean。
+
+如下定义的Production注解，@Production = @Profile("production")
+
+```
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Profile("production")
+    public @interface Production {
+}
+```
+
+> 如果使用@Profile注解Configuration类，那么@Bean方法，@Import注解都只能在profile生效时有作用。如果@Configuration或者@Component使用@Profile({"p1", "p2"})，那么在使用p1或者p2的profile时激活。可以用取非比如{"p1", "!p2"}将在p1激活或者p2没有激活时使用。
+
+当@Profile注解的@Bean在同一个类里时，不能使用同样的方法签名
+
+```
+@Configuration
+public class AppConfig {
+
+    @Bean("dataSource")
+    @Profile("development")
+    public DataSource standaloneDataSource() {
+        return new EmbeddedDatabaseBuilder()
+            .setType(EmbeddedDatabaseType.HSQL)
+            .addScript("classpath:com/bank/config/sql/schema.sql")
+            .addScript("classpath:com/bank/config/sql/test-data.sql")
+            .build();
+    }
+
+    @Bean("dataSource")
+    @Profile("production")
+    public DataSource jndiDataSource() throws Exception {
+        Context ctx = new InitialContext();
+        return (DataSource) ctx.lookup("java:comp/env/jdbc/datasource");
+    }
+}
+```
+> 同样的@Profile不要用在重载bean的方法上，这将引起歧义，spring在创建时将按照解析构造函数的方式解析（贪婪方式，匹配最多的参数方法将生效）
+#### XML bean definition profiles
+
+```
+<beans profile="development"
+    xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:jdbc="http://www.springframework.org/schema/jdbc"
+    xsi:schemaLocation="...">
+
+    <jdbc:embedded-database id="dataSource">
+        <jdbc:script location="classpath:com/bank/config/sql/schema.sql"/>
+        <jdbc:script location="classpath:com/bank/config/sql/test-data.sql"/>
+    </jdbc:embedded-database>
+</beans>
+```
+```
+<beans profile="production"
+    xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:jee="http://www.springframework.org/schema/jee"
+    xsi:schemaLocation="...">
+
+    <jee:jndi-lookup id="dataSource" jndi-name="java:comp/env/jdbc/datasource"/>
+</beans>
+```
+也可以将上面的xml合在一起
+
+```
+<beans xmlns="http://www.springframework.org/schema/beans"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:jdbc="http://www.springframework.org/schema/jdbc"
+    xmlns:jee="http://www.springframework.org/schema/jee"
+    xsi:schemaLocation="...">
+
+    <!-- other bean definitions -->
+
+    <beans profile="development">
+        <jdbc:embedded-database id="dataSource">
+            <jdbc:script location="classpath:com/bank/config/sql/schema.sql"/>
+            <jdbc:script location="classpath:com/bank/config/sql/test-data.sql"/>
+        </jdbc:embedded-database>
+    </beans>
+
+    <beans profile="production">
+        <jee:jndi-lookup id="dataSource" jndi-name="java:comp/env/jdbc/datasource"/>
+    </beans>
+</beans>
+```
+
+#### Activating a profile
+编程方式：
+
+```
+AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
+ctx.getEnvironment().setActiveProfiles("development");
+ctx.register(SomeConfig.class, StandaloneDataConfig.class, JndiDataConfig.class);
+ctx.refresh();
+```
+Properties方式spring.profiles.active，可以通过系统环境变量，JVM属性，Servlet参数，甚至JNDI。在集成测试时，spring-test模块的@ActiveProfiles可以设置激活指定profile。
+
+多个profile激活的方式：
+
+```
+ctx.getEnvironment().setActiveProfiles("profile1", "profile2");
+```
+```
+-Dspring.profiles.active="profile1,profile2"
+```
+
+#### 默认Profile
+```
+@Configuration
+@Profile("default")
+public class DefaultDataConfig {
+
+    @Bean
+    public DataSource dataSource() {
+        return new EmbeddedDatabaseBuilder()
+            .setType(EmbeddedDatabaseType.HSQL)
+            .addScript("classpath:com/bank/config/sql/schema.sql")
+            .build();
+    }
+}
+```
+
+如果没有profile激活，则默认将使用default指定的profile。可以通过Environment的setDefaultProfiles()或者指定spring.profiles.default修改默认的profile。
+
+### PropertySource
+```
+ApplicationContext ctx = new GenericApplicationContext();
+Environment env = ctx.getEnvironment();
+boolean containsFoo = env.containsProperty("foo");
+System.out.println("Does my environment contain the 'foo' property? " + containsFoo);
+```
+一个PropertySource由任何key-value源，和StandardEnvironment构成。StandardEnvironment由
+JVM参数和系统环境变量参数构成。
+> 默认的property sources是StandardEnvironment，StandardServletEnvironment包含了Servlet配置和Servlet Context参数。另外还可以开启JndiPropertySource。
+
+Property的查找是按优先级查找的，StandardServletEnvironment的查找优先级如下(越上面的优先级越高)：
+1. ServletConfig参数 （DispatcherServlet Context）
+2. ServletContext参数 （web.xml context-params）
+3. JNDI环境变量 （java:comp/env/）
+4. JVM属性 （"-D" 命令行指定的）
+5. JVM系统环境变量 （操作系统环境变量）
+
+可以加入自己的property配置
+
+```
+ConfigurableApplicationContext ctx = new GenericApplicationContext();
+MutablePropertySources sources = ctx.getEnvironment().getPropertySources();
+sources.addFirst(new MyPropertySource());
+```
+上面的例子里，MyPropertySource被作为最高优先级的property source查找。
+
+### @PropertySource
+```
+@Configuration
+@PropertySource("classpath:/com/myco/app.properties")
+public class AppConfig {
+
+    @Autowired
+    Environment env;
+
+    @Bean
+    public TestBean testBean() {
+        TestBean testBean = new TestBean();
+        testBean.setName(env.getProperty("testbean.name"));
+        return testBean;
+    }
+}
+```
+
+可以使用${…​}占位符在@PropertySource的路径上，这些占位符将使用已解析的环境参数替代。
+
+```
+@Configuration
+@PropertySource("classpath:/com/${my.placeholder:default/path}/app.properties")
+public class AppConfig {
+
+    @Autowired
+    Environment env;
+
+    @Bean
+    public TestBean testBean() {
+        TestBean testBean = new TestBean();
+        testBean.setName(env.getProperty("testbean.name"));
+        return testBean;
+    }
+}
+```
+
+> 根据Java 8的约定，@PropertySource是可以多次使用的。注意，多个@PropertySource需要在同一级别上使用：要么在Configuration类上，要么在相同的自定义注解里的元注解（meta-annotations）。不推荐混合使用直接注解或者元注解，因为直接注解将覆盖元注解。
+
+### 占位符解析
+主要在容器里存在customer，不管是来自系统环境变量，JVM属性还是其他都可以解析出来
+
+```
+<beans>
+    <import resource="com/bank/service/${customer}-config.xml"/>
+</beans>
+```
+ 
+## 注册一个LoadTimeWeaver
+```java
+@Configuration
+@EnableLoadTimeWeaving
+public class AppConfig {
+}
+```
+
+```
+<beans>
+    <context:load-time-weaver/>
+</beans>
+```
+
+一旦在ApplicationContext里配置了，任何实现了LoadTimeWeaverAware接口的Bean都会有个指向load-time weaver实例的引用。对于加载时间(load-time)比较需要的JPA类转换里，与[Spring’s JPA support](https://docs.spring.io/spring/docs/5.0.5.RELEASE/spring-framework-reference/data-access.html#orm-jpa)配合使用时发挥作用。
+
+## ApplicationContext更多
+org.springframework.beans.factory这个包提供了基本的管理和维护bean功能，包括通过编程的方式。 org.springframework.context增加了ApplicationContext接口，其扩展了BeanFactory接口，同时也提供了更多面向应用框架的功能。
+
+### MessageSource国际化
+ApplicationContext实现了MessageSource接口。
+Spring提供了2个MessageSource接口，ResourceBundleMessageSource和StaticMessageSource。两个实现类都实现了HierarchicalMessageSource为了继承层级。
+ResourceBundleMessageSource使用
+
+```xml
+<beans>
+    <bean id="messageSource"
+            class="org.springframework.context.support.ResourceBundleMessageSource">
+        <property name="basenames">
+            <list>
+                <value>format</value>
+                <value>exceptions</value>
+                <value>windows</value>
+            </list>
+        </property>
+    </bean>
+</beans>
+```
+上面的例子，需要3个资源bundle，分别是format，exceptions和windows。
+
+```
+# in format.properties
+message=Alligators rock!
+```
+```
+# in exceptions.properties
+argument.required=The {0} argument is required.
+```
+使用举例
+
+```java
+public static void main(String[] args) {
+    MessageSource resources = new ClassPathXmlApplicationContext("beans.xml");
+    String message = resources.getMessage("message", null, "Default", null);
+    System.out.println(message);
+}
+
+public class Example {
+    @Autowired
+    private MessageSource messages;
+    public void setMessages(MessageSource messages) {
+        this.messages = messages;
+    }
+    public void execute() {
+        String message = this.messages.getMessage("argument.required",
+            new Object [] {"userDao"}, "Required", null);
+        System.out.println(message);
+    }
+}
+```
+关于国际化，Spring的MessageSource实现了与JDK同样的本地化解析逻辑。就是说，如果要使用英国英语(en-GB)，你可以添加3个英语本地化的文件format_en_GB.properties，exceptions_en_GB.properties和windows_en_GB.properties。
+
+```
+# in exceptions_en_GB.properties
+argument.required=Ebagum lad, the {0} argument is required, I say, required.
+```
+
+```java
+public static void main(final String[] args) {
+    MessageSource resources = new ClassPathXmlApplicationContext("beans.xml");
+    String message = resources.getMessage("argument.required",
+        new Object [] {"userDao"}, "Required", Locale.UK);
+    System.out.println(message);
+}
+```
+
+> 提供了相比实现了标准JDK的ResourceBundleMessageSource更灵活的ReloadableResourceBundleMessageSource。ReloadableResourceBundleMessageSource可以从任何Spring资源路径读取bundle资源，并且可以支持bundle文件的热加载。
+
+### 标准和自定义事件
+在ApplicationContext中的事件处理是通过ApplicationEvent类和ApplicationListener接口来做的。如果一个bean实现了ApplicationListener接口，每次一个ApplicationEvent触发发布到ApplicationContext，这个实现类bean将被通知到。事实上，这个就是标准的观察者模式。
+SPring提供了下面的事件
+
+|Event|Explanation|
+|---|---|
+|ContextRefreshedEvent|Published when the ApplicationContext is initialized or refreshed, for example, using the refresh() method on the ConfigurableApplicationContext interface. "Initialized" here means that all beans are loaded, post-processor beans are detected and activated, singletons are pre-instantiated, and the ApplicationContext object is ready for use. As long as the context has not been closed, a refresh can be triggered multiple times, provided that the chosen ApplicationContext actually supports such "hot" refreshes. For example, XmlWebApplicationContext supports hot refreshes, but GenericApplicationContext does not.|
+|ContextStartedEvent|Published when the ApplicationContext is started, using the start() method on the ConfigurableApplicationContext interface. "Started" here means that all Lifecycle beans receive an explicit start signal. Typically this signal is used to restart beans after an explicit stop, but it may also be used to start components that have not been configured for autostart , for example, components that have not already started on initialization.|
+|ContextStoppedEvent|Published when the ApplicationContext is stopped, using the stop() method on the ConfigurableApplicationContext interface. "Stopped" here means that all Lifecycle beans receive an explicit stop signal. A stopped context may be restarted through a start() call.|
+|ContextClosedEvent|Published when the ApplicationContext is closed, using the close() method on the ConfigurableApplicationContext interface. "Closed" here means that all singleton beans are destroyed. A closed context reaches its end of life; it cannot be refreshed or restarted.|
+|RequestHandledEvent|A web-specific event telling all beans that an HTTP request has been serviced. This event is published after the request is complete. This event is only applicable to web applications using Spring’s DispatcherServlet.|
+
+定义一个Event
+
+```java
+public class BlackListEvent extends ApplicationEvent {
+    private final String address;
+    private final String test;
+    public BlackListEvent(Object source, String address, String test) {
+        super(source);
+        this.address = address;
+        this.test = test;
+    }
+    // accessor and other methods...
+}
+```
+触发Event
+
+```java
+public class EmailService implements ApplicationEventPublisherAware {
+
+    private List<String> blackList;
+    private ApplicationEventPublisher publisher;
+
+    public void setBlackList(List<String> blackList) {
+        this.blackList = blackList;
+    }
+
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher){
+        this.publisher = publisher;
+    }
+
+    public void sendEmail(String address, String text) {
+        if (blackList.contains(address)) {
+            BlackListEvent event = new BlackListEvent(this, address, text);
+            publisher.publishEvent(event);
+            return;
+        }
+        // send email...
+    }
+}
+```
+监听Event
+
+```java
+public class BlackListNotifier implements ApplicationListener<BlackListEvent> {
+    private String notificationAddress;
+    public void setNotificationAddress(String notificationAddress) {
+        this.notificationAddress = notificationAddress;
+    }
+    public void onApplicationEvent(BlackListEvent event) {
+        // notify appropriate parties via notificationAddress...
+    }
+}
+```
+
+配置文件
+
+```xml
+<bean id="emailService" class="example.EmailService">
+    <property name="blackList">
+        <list>
+            <value>known.spammer@example.org</value>
+            <value>known.hacker@example.org</value>
+            <value>john.doe@example.org</value>
+        </list>
+    </property>
+</bean>
+
+<bean id="blackListNotifier" class="example.BlackListNotifier">
+    <property name="notificationAddress" value="blacklist@example.org"/>
+</bean>
+```
+#### 注解方式的事件监听
+```java
+public class BlackListNotifier {
+    private String notificationAddress;
+    public void setNotificationAddress(String notificationAddress) {
+        this.notificationAddress = notificationAddress;
+    }
+    @EventListener
+    public void processBlackListEvent(BlackListEvent event) {
+        // notify appropriate parties via notificationAddress...
+    }
+}
+```
+
+多事件，无参数
+
+```java
+@EventListener({ContextStartedEvent.class, ContextRefreshedEvent.class})
+public void handleContextStart() {
+    //...
+}
+```
+
+通过SpEL表达式过滤事件
+
+```java
+@EventListener(condition = "#blEvent.test == 'foo'")
+public void processBlackListEvent(BlackListEvent blEvent) {
+    // notify appropriate parties via notificationAddress...
+}
+```
+事件SpEL表达式
+
+|Name|Location|Description|Example|
+|---|---|---|---|
+|Event|root object|The actual ApplicationEvent|#root.event|
+|Arguments array|root object|The arguments (as array) used for invoking the target|#root.args[0]|
+|Argument name|evaluation context|Name of any of the method arguments. If for some reason the names are not available (e.g. no debug information), the argument names are also available under the #a<#arg> where #arg stands for the argument index (starting from 0).|#blEvent or #a0 (one can also use #p0 or #p<#arg> notation as an alias).|
+
+如果要在处理完事件后发起另一个事件，只要修改返回值类型从void改为事件类型。如果你要触发多个事件，返回一个事件Collection即可。下面的方式异步监听不支持
+
+```java
+@EventListener
+public ListUpdateEvent handleBlackListEvent(BlackListEvent event) {
+    // notify appropriate parties via notificationAddress and
+    // then publish a ListUpdateEvent...
+}
+```
+
+创建一个异步监听
+
+```java
+@EventListener
+@Async
+public void processBlackListEvent(BlackListEvent event) {
+    // BlackListEvent is processed in a separate thread
+}
+```
+使用异步事件需要注意：
+
+1. 如果处理事件过程中抛Exception了，将没法被caller捕获到。具体可查看AsyncUncaughtExceptionHandler。
+2. 异步监听不能发送新事件。如果要发布新事件，注入ApplicationEventPublisher
+
+如果你要监听先后顺序有要求，可以使用@Order
+
+```java
+@EventListener
+@Order(42)
+public void processBlackListEvent(BlackListEvent event) {
+    // notify appropriate parties via notificationAddress...
+}
+```
+使用泛型。下面的监听只能监听例如class PersonCreatedEvent extends EntityCreatedEvent<Person> { …​ }，有泛型定义的事件。
+
+```java
+@EventListener
+public void onPersonCreated(EntityCreatedEvent<Person> event) {
+    ...
+}
+```
+在一些情况下按照同样的泛型方式定义比较负责，可以实现ResolvableTypeProvider接口
+
+```java
+public class EntityCreatedEvent<T>
+        extends ApplicationEvent implements ResolvableTypeProvider {
+    public EntityCreatedEvent(T entity) {
+        super(entity);
+    }
+    @Override
+    public ResolvableType getResolvableType() {
+        return ResolvableType.forClassWithGenerics(getClass(),
+                ResolvableType.forInstance(getSource()));
+    }
+}
+```
+
+### 访问底层资源
+Application是一个ResourceLoader，可以加载Resource。Resource可以说是JDK的java.net.URL加了更多特性的实现，事实上，Resource包装了一个java.net.URL的对象。Resource可以从classpath，文件系统，任何可以用URL描述的资源以及其他资源。
+
+## BeanFactory
+BeanFactory VS ApplicationContext
+
+|Feature|BeanFactory|ApplicationContext|
+|---|---|---|		
+|Bean instantiation/wiring|Yes|Yes|
+|Automatic BeanPostProcessor registration|No|Yes|
+|Automatic BeanFactoryPostProcessor registration|No|Yes|
+|Convenient MessageSource access (for i18n)|No|Yes|
+|ApplicationEvent publication|No|Yes|
+    
+# Resources
+## Resource
+```
+public interface Resource extends InputStreamSource {
+
+    boolean exists();
+
+    boolean isOpen();
+
+    URL getURL() throws IOException;
+
+    File getFile() throws IOException;
+
+    Resource createRelative(String relativePath) throws IOException;
+
+    String getFilename();
+
+    String getDescription();
+
+}
+```
+```
+public interface InputStreamSource {
+
+    InputStream getInputStream() throws IOException;
+
+}
+```
+## Resource实现
+1. UrlResource
+    File，HTTP target，FTP target
+2. ClassPathResource
+    从Class path使用thread context class loader, a given class loader, or a given class加载资源
+3. FileSystemResource
+4. ServletContextResource
+    从相关web应用的根目录加载资源    
+## ResourceLoader
+```
+public interface ResourceLoader {
+    Resource getResource(String location);
+}
+```
+
+### Resource 字符串
+|Prefix|Example|Explanation|
+|---|---|---|
+|classpath:|classpath:com/myapp/config.xml|Loaded from the classpath|
+|file:|file:///data/config.xml|Loaded as a URL, from the filesystem.|
+|http:|http://myserver/logo.png|Loaded as a URL.|
+|(none)|/data/config.xml|Depends on the underlying ApplicationContext.|
+
+## ResourceLoaderAware
+```
+public interface ResourceLoaderAware {
+    void setResourceLoader(ResourceLoader resourceLoader);
+}
+```
+注入ResourceLoader可以用ResourceLoaderAware。或者使用依赖注入，@Autowired注解。ApplicationContext实现了ResourceLoaderAware。
+
+## Resource作为依赖
+需要在一个Bean里加载Resource，比如：
+
+```
+<bean id="myBean" class="...">
+    <property name="template" value="some/resource/path/myTemplate.txt"/>
+    <property name="template1" value="file:///some/resource/path/myTemplate.txt"/>
+    <property name="template2" value="classpath:some/resource/path/myTemplate.txt">
+</bean>
+```
+可以在myBean里注入ResourceLoader来加载property template指定的资源，这个在动态加载资源时很有用，比如根据用户角色加载不同的资源。
+
+## Resource Path
+### Wildcards
+Spring使用PathMatcher组件来匹配wildcard。
+Ant-style风格的匹配符
+
+```
+/WEB-INF/*-context.xml
+com/mycompany/**/applicationContext.xml
+file:C:/some/path/*-context.xml
+classpath:com/mycompany/**/applicationContext.xml
+```
+    
+#### Classpath*: 
+```
+ApplicationContext ctx =
+    new ClassPathXmlApplicationContext("classpath*:conf/appContext.xml");
+```
+上面的配置将加载classpath下所有符合conf/appContext.xml的资源。
+> classpath*:是依赖ClassLoader.getResources的，所以不同的ClassLoader实现可能会有不同的加载结果。可以在使用前```getClass().getClassLoader().getResources("<someFileInsideTheJar>")```测试一下
+
+classpath*:可以和PathMatcher匹配一同使用，```classpath*:META-INF/*-beans.xml```，通过ClassLoader.getResources()获取没有匹配符部分的资源，然后通过PathMatcher匹配子资源
+
+```
+classpath:com/mycompany/**/service-context.xml
+```
+当使用上面的匹配方式时，因为classpath方式是通过ClassLoader来加载的，如果在多个classloader下有多个com/mycompany，将使用第一个匹配的classloader位置加载，有可能取不到相应的资源。可以使用classpath*:保证是从所有classpath下加载资源。
+
+### FileSystemResource注意
+```
+ApplicationContext ctx =
+    new FileSystemXmlApplicationContext("conf/context.xml");
+```
+```
+ApplicationContext ctx =
+    new FileSystemXmlApplicationContext("/conf/context.xml");
+```
+这两个是一样的，即使第二个加了/也不是按照绝对地址来加载资源，而按照相对于当前的工作目录。
+
+```
+// actual context type doesn't matter, the Resource will always be UrlResource
+ctx.getResource("file:///some/resource/path/myTemplate.txt");
+```
+```
+// force this FileSystemXmlApplicationContext to load its definition via a UrlResource
+ApplicationContext ctx =
+    new FileSystemXmlApplicationContext("file:///conf/context.xml");
+```
+
+
 
