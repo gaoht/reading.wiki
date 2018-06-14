@@ -1907,5 +1907,137 @@ ApplicationContext ctx =
     new FileSystemXmlApplicationContext("file:///conf/context.xml");
 ```
 
+## 验证，数据绑定和类型转换
+```
+public class Person {
+
+    private String name;
+    private int age;
+
+    // the usual getters and setters...
+}
+public class PersonValidator implements Validator {
+
+    /**
+     * This Validator validates *just* Person instances
+     */
+    public boolean supports(Class clazz) {
+        return Person.class.equals(clazz);
+    }
+
+    public void validate(Object obj, Errors e) {
+        ValidationUtils.rejectIfEmpty(e, "name", "name.empty");
+        Person p = (Person) obj;
+        if (p.getAge() < 0) {
+            e.rejectValue("age", "negativevalue");
+        } else if (p.getAge() > 110) {
+            e.rejectValue("age", "too.darn.old");
+        }
+    }
+}
+```
+复杂的对象验证
+
+```
+public class CustomerValidator implements Validator {
+
+    private final Validator addressValidator;
+
+    public CustomerValidator(Validator addressValidator) {
+        if (addressValidator == null) {
+            throw new IllegalArgumentException("The supplied [Validator] is " +
+                "required and must not be null.");
+        }
+        if (!addressValidator.supports(Address.class)) {
+            throw new IllegalArgumentException("The supplied [Validator] must " +
+                "support the validation of [Address] instances.");
+        }
+        this.addressValidator = addressValidator;
+    }
+
+    /**
+     * This Validator validates Customer instances, and any subclasses of Customer too
+     */
+    public boolean supports(Class clazz) {
+        return Customer.class.isAssignableFrom(clazz);
+    }
+
+    public void validate(Object target, Errors errors) {
+        ValidationUtils.rejectIfEmptyOrWhitespace(errors, "firstName", "field.required");
+        ValidationUtils.rejectIfEmptyOrWhitespace(errors, "surname", "field.required");
+        Customer customer = (Customer) target;
+        try {
+            errors.pushNestedPath("address");
+            ValidationUtils.invokeValidator(this.addressValidator, customer.getAddress(), errors);
+        } finally {
+            errors.popNestedPath();
+        }
+    }
+}
+```
+# Spring AOP
+Spring AOP使用JDK动态代理来实现AOP代理，当目标对象没有实现接口时，使用CGLIB来实现代理。
+
+## @AspectJ 支持
+### 开启@AspectJ支持
+```java
+@Configuration
+@EnableAspectJAutoProxy
+public class AppConfig {
+
+}
+```
+```xml
+<aop:aspectj-autoproxy/>
+```
+### 声明aspect
+```xml
+<bean id="myAspect" class="org.xyz.NotVeryUsefulAspect">
+    <!-- configure properties of aspect here as normal -->
+</bean>
+```
+
+```java
+package org.xyz;
+import org.aspectj.lang.annotation.Aspect;
+@Aspect
+public class NotVeryUsefulAspect {
+
+}
+```
+或者使用自动扫描特性
+
+```java
+package org.xyz;
+import org.aspectj.lang.annotation.Aspect;
+@Aspect
+@Component
+public class NotVeryUsefulAspect {
+
+}
+```
+> Spring AOP中不能让aspect自身作为advice的目标
+
+### 声明pointcut
+Spring AOP只支持执行方法上的join points，也就是说，只支持Spring bean的方法作为join point。Pointcut包含2部分，方法签名包括名字和任意参数，和一个决定我们关心哪个执行方法的pointcut表达式。
+```java
+@Pointcut("execution(* transfer(..))")// the pointcut expression
+private void anyOldTransfer() {}// the pointcut signature
+```
+[AspectJ Programming Guide](https://www.eclipse.org/aspectj/doc/released/progguide/index.html) 
+
+[the AspectJ 5 Developers Notebook](https://www.eclipse.org/aspectj/doc/released/adk15notebook/index.html)
+
+> Spring不支持的pointcut标识符call, get, set, preinitialization, staticinitialization, initialization, handler, adviceexecution, withincode, cflow, cflowbelow, if, @this, and @withincode
+
+* execution 匹配方法join point
+* within 限制匹配的join point在指定的类型里
+* this limits matching to join points (the execution of methods when using Spring AOP) where the bean reference (Spring AOP proxy) is an instance of the given type
+* target 限制匹配的join point是指定的实例类型
+* args 限制匹配的join point参数是指定的参数类型
+* @target 限制匹配的join point是有指定的注解类型
+* @args 限制匹配的join point在运行期传递的实参类型有指定的注解类型
+* @whithin 限制匹配的join point类型包含了指定的注解类型
+* @annotation 限制匹配的join point方法有指定的注解
 
 
